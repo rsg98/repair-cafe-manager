@@ -13,4 +13,6 @@ export const functionsUserConfig = {
     // "organiser@repaircafe.example.org",
   ],
   defaultSessionDurationHours: 3,
+  // Optional fallback RepairMonitor mode before settings/system.repairMonitorMode is configured in /reports:
+  // defaultRepairMonitorMode: "SAVE_DRAFT",
 } satisfies FunctionsUserConfig;

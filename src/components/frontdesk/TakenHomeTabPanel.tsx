@@ -40,10 +40,17 @@ import {
   Volunteer,
   RepairItem,
   RepairOutcome,
+  RepairFailedReasonId,
   RepairPhoto,
   PrivateCustomerData,
+  SystemSettings,
   MAX_PHOTOS_PER_REPAIR,
 } from '../../types';
+import { REPAIR_FAILED_REASON_OPTIONS } from '../../utils/repairMonitorValidation';
+import {
+  triggerRepairMonitorSync,
+  shouldAutoSyncResolvedTakenHomeItem,
+} from '../../services/repairMonitorService';
 import {
   getPrivateCustomerData,
   isUnresolvedTakenHomeItem,
@@ -83,6 +90,8 @@ export interface TakenHomeTabPanelProps {
   onOpenPhotoViewer: (sessionId: string, repairItem: RepairItem) => void;
   /** Optional callback notifying FrontDeskView when the modal opens or closes (`isFrontDeskDirty`). */
   onModalOpenChange?: (isOpen: boolean) => void;
+  /** Optional global system settings used to check whether automatic RepairMonitor sync is active. */
+  systemSettings?: SystemSettings | null;
 }
 
 /**
@@ -192,6 +201,7 @@ export const TakenHomeTabPanel: React.FC<TakenHomeTabPanelProps> = ({
   onRefresh,
   onOpenPhotoViewer,
   onModalOpenChange,
+  systemSettings = null,
 }) => {
   // Search and resolved-history toggle state
   const [searchTerm, setSearchTerm] = useState('');
@@ -212,6 +222,8 @@ export const TakenHomeTabPanel: React.FC<TakenHomeTabPanelProps> = ({
   const [diagnosis, setDiagnosis] = useState('');
   const [repairNotes, setRepairNotes] = useState('');
   const [partsUsed, setPartsUsed] = useState('');
+  const [unfixableReasonId, setUnfixableReasonId] = useState<RepairFailedReasonId | ''>('');
+  const [repairabilityScore, setRepairabilityScore] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -319,6 +331,12 @@ export const TakenHomeTabPanel: React.FC<TakenHomeTabPanelProps> = ({
     setDiagnosis(r.repair?.diagnosis || '');
     setRepairNotes(r.repair?.repairNotes || '');
     setPartsUsed(r.repair?.partsUsed || '');
+    setUnfixableReasonId(
+      r.repair?.unfixableReasonId || r.takenHome?.unfixableReasonId || ''
+    );
+    setRepairabilityScore(
+      r.repair?.repairabilityScore ?? r.takenHome?.repairabilityScore ?? null
+    );
     // Clear modal error and staged/existing photo queues before fetching photos
     setSubmitError(null);
     setStagedPhotos([]);
@@ -343,6 +361,8 @@ export const TakenHomeTabPanel: React.FC<TakenHomeTabPanelProps> = ({
     // Clear active entry, form inputs, and photo staging queues
     setEditingEntry(null);
     setSubmitError(null);
+    setUnfixableReasonId('');
+    setRepairabilityScore(null);
     setExistingPhotos([]);
     setStagedPhotos([]);
     setPhotoError(null);
@@ -438,6 +458,8 @@ export const TakenHomeTabPanel: React.FC<TakenHomeTabPanelProps> = ({
         diagnosis,
         repairNotes,
         partsUsed,
+        unfixableReasonId: outcome === 'UNFIXABLE' && unfixableReasonId ? unfixableReasonId : undefined,
+        repairabilityScore: repairabilityScore ?? undefined,
         weightKg: !Number.isNaN(parsedWeight) && parsedWeight > 0 ? parsedWeight : undefined,
         existingTakenHome: editingEntry.repairItem.takenHome,
         organizerEmail: organizerEmail || undefined,
@@ -458,6 +480,25 @@ export const TakenHomeTabPanel: React.FC<TakenHomeTabPanelProps> = ({
             redactedAt: Date.now(),
           },
         }));
+      }
+
+      // Trigger non-blocking single-item RepairMonitor submission when resolved on a finalised official session
+      const targetSessionId = editingEntry.sessionId;
+      const targetRepairId = editingEntry.repairItem.id;
+      if (
+        shouldAutoSyncResolvedTakenHomeItem({
+          sessionStatus: editingEntry.sessionStatus,
+          isTestSession: editingEntry.isTestSession,
+          resolvedOutcome: outcome,
+          systemSettings,
+        })
+      ) {
+        void triggerRepairMonitorSync({
+          sessionId: targetSessionId,
+          repairId: targetRepairId,
+        }).catch((syncErr: unknown) => {
+          console.warn('Non-blocking Taken Home RepairMonitor sync notice:', syncErr);
+        });
       }
 
       // Close modal and refresh cross-session entries
@@ -1114,6 +1155,79 @@ export const TakenHomeTabPanel: React.FC<TakenHomeTabPanelProps> = ({
                     className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm text-slate-900"
                   />
                 </div>
+
+                {/* Conditional Right-to-Repair Barrier Dropdown when UNFIXABLE is selected */}
+                {outcome === 'UNFIXABLE' && (
+                  <div className="p-3 rounded-xl bg-rose-50/60 border border-rose-200">
+                    <label
+                      htmlFor="organiser-taken-home-unfixable-reason"
+                      className="block text-xs font-bold text-rose-950 mb-1"
+                    >
+                      Why couldn&apos;t it be repaired? (Optional — Right-to-Repair Barrier)
+                    </label>
+                    <select
+                      id="organiser-taken-home-unfixable-reason"
+                      value={unfixableReasonId}
+                      onChange={(e) =>
+                        setUnfixableReasonId(e.target.value as RepairFailedReasonId | '')
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm text-slate-900"
+                    >
+                      <option value="">— Select reason if known (Optional) —</option>
+                      {REPAIR_FAILED_REASON_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {/* Optional Reparability Rating (1 = Difficult, 10 = Easy) */}
+                {outcome !== 'TAKEN_HOME' && (
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                      <span
+                        id="organiser-taken-home-repairability-label"
+                        className="block text-xs font-bold text-slate-700"
+                      >
+                        Reparability of Product (Optional — 1 = Difficult, 10 = Easy)
+                      </span>
+                      {repairabilityScore !== null && (
+                        <button
+                          type="button"
+                          onClick={() => setRepairabilityScore(null)}
+                          className="text-xs font-semibold text-slate-600 hover:text-slate-900 underline"
+                        >
+                          Clear rating
+                        </button>
+                      )}
+                    </div>
+                    <div
+                      role="group"
+                      aria-labelledby="organiser-taken-home-repairability-label"
+                      className="grid grid-cols-5 sm:grid-cols-10 gap-1.5"
+                    >
+                      {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((score) => (
+                        <button
+                          key={score}
+                          type="button"
+                          aria-pressed={repairabilityScore === score}
+                          onClick={() =>
+                            setRepairabilityScore((prev) => (prev === score ? null : score))
+                          }
+                          className={`min-h-[38px] py-1.5 rounded-xl text-xs font-bold font-mono border transition-all ${
+                            repairabilityScore === score
+                              ? 'bg-blue-600 text-white border-blue-700 shadow-sm'
+                              : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
+                          }`}
+                        >
+                          {score}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Optional Item Photos Section */}

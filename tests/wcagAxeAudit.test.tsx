@@ -230,6 +230,7 @@ import { PinModal } from '../src/components/common/PinModal';
 import { PoliciesModal } from '../src/components/common/PoliciesModal';
 import { PhotoViewerModal } from '../src/components/common/PhotoViewerModal';
 import { PatInstrumentModal } from '../src/components/pat/PatInstrumentModal';
+import { RepairMonitorSettingsModal } from '../src/components/reports/RepairMonitorSettingsModal';
 import { resetDialogStackForTesting } from '../src/hooks/useDialogFocusTrap';
 
 async function runAxeWcagAudit(container: HTMLElement): Promise<axe.Result[]> {
@@ -694,5 +695,26 @@ describe('Automated axe-core WCAG 2.2 Level AA Audits across Stations & Modals',
       closeBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     expect(container.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('audits RepairMonitorSettingsModal for WCAG 2.2 Level AA compliance', async () => {
+    await act(async () => {
+      root.render(
+        <UnsavedWorkProvider>
+          <RepairMonitorSettingsModal
+            isOpen={true}
+            configured={true}
+            currentUsername="Sutton Repair Cafe"
+            currentCafeNumber="0435"
+            currentMode="SAVE_DRAFT"
+            onClose={vi.fn()}
+            onUpdated={vi.fn()}
+          />
+        </UnsavedWorkProvider>
+      );
+    });
+
+    const violations = await runAxeWcagAudit(container);
+    expect(violations).toEqual([]);
   });
 });

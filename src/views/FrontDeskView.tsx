@@ -984,6 +984,7 @@ export const FrontDeskView: React.FC<FrontDeskViewProps> = ({
           volunteers={volunteers}
           loading={loadingTakenHome}
           organizerEmail={user?.email}
+          systemSettings={systemSettings}
           // Wire refresh, shared photo viewer modal, and dirty-state tracking
           onRefresh={loadTakenHomeRepairs}
           onOpenPhotoViewer={(sessionId, repairItem) =>

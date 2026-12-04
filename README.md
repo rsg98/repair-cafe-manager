@@ -38,6 +38,7 @@ Originally engineered for **Sutton Repair Café** ([www.suttonrepaircafe.org.uk]
    - [Testing Subdomain Filtering Locally](#testing-subdomain-filtering-locally)
    - [Managing & Purging Test Sessions (`manage-sessions` CLI)](#managing--purging-test-sessions-manage-sessions-cli)
    - [Ingesting Historical CSVs & Merging Volunteers (`ingest-history` & `merge-volunteers` CLI)](#ingesting-historical-csvs--merging-volunteers-ingest-history--merge-volunteers-cli)
+   - [Automated RepairMonitor.org Submissions (`sync-repairmonitor` & Web UI)](#automated-repairmonitororg-submissions-sync-repairmonitor--web-ui)
 
 ---
 
@@ -782,3 +783,7 @@ npm run merge-volunteers -- --from <sourceIdOrName> --into <targetIdOrName> --co
 ```
 
 For full documentation on date snapping, brand/volunteer canonicalization, orphan handling, and merge rules, see **[`docs/HISTORICAL_INGEST_CLI.md`](docs/HISTORICAL_INGEST_CLI.md)** and **[`docs/MERGE_VOLUNTEERS_CLI.md`](docs/MERGE_VOLUNTEERS_CLI.md)**. For WhatsApp group reconciliation (`npm run whatsapp-reconcile`), see **[`docs/WHATSAPP_RECONCILE_CLI.md`](docs/WHATSAPP_RECONCILE_CLI.md)**.
+
+### Automated RepairMonitor.org Submissions (`sync-repairmonitor` & Web UI)
+
+To automatically submit anonymised repair outcomes to [**RepairMonitor.org**](https://www.repairmonitor.org/) in the background whenever an official session is finalised (using Google Cloud Secret Manager credentials configured directly in `/reports`, plus `npm run sync-repairmonitor` for historical backfill), follow **[`docs/REPAIRMONITOR_SETUP.md`](docs/REPAIRMONITOR_SETUP.md)**.

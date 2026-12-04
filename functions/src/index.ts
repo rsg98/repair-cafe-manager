@@ -7,3 +7,8 @@ if (!getApps().length) {
 
 export { verifyVolunteerPin } from "./verifyVolunteerPin";
 export { finalizeSession } from "./finalizeSession";
+export {
+  configureRepairMonitorCredentials,
+  submitToRepairMonitor,
+  onSessionFinalizedRepairMonitor,
+} from "./submitToRepairMonitor";

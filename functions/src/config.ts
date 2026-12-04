@@ -7,16 +7,25 @@ import type {
   FunctionsConfig,
   FunctionsDefaultedConfig,
   FunctionsUserConfig,
+  RepairMonitorMode,
 } from "./config.schema";
 
 export type {
   FunctionsDefaultedConfig,
   FunctionsUserConfig,
   FunctionsConfig,
+  RepairMonitorMode,
 };
 export { DEFAULT_FUNCTIONS_CONFIG };
 
 declare const require: ((id: string) => unknown) | undefined;
+
+const VALID_REPAIR_MONITOR_MODES: ReadonlySet<string> = new Set([
+  "DISABLED",
+  "DRY_RUN",
+  "SAVE_DRAFT",
+  "COMPLETE_REPAIR",
+]);
 
 /**
  * Merges optional local backend overrides over `DEFAULT_FUNCTIONS_CONFIG`.
@@ -26,6 +35,7 @@ export function resolveFunctionsConfig(
 ): FunctionsConfig {
   const raw = userConfig ?? {};
   const rawDuration = raw.defaultSessionDurationHours;
+  const rawMode = raw.defaultRepairMonitorMode;
 
   return {
     organizerEmails: Array.isArray(raw.organizerEmails)
@@ -41,6 +51,10 @@ export function resolveFunctionsConfig(
       rawDuration <= 24
         ? rawDuration
         : DEFAULT_FUNCTIONS_CONFIG.defaultSessionDurationHours,
+    defaultRepairMonitorMode:
+      typeof rawMode === "string" && VALID_REPAIR_MONITOR_MODES.has(rawMode)
+        ? (rawMode as RepairMonitorMode)
+        : DEFAULT_FUNCTIONS_CONFIG.defaultRepairMonitorMode,
   };
 }
 
@@ -77,3 +91,10 @@ export const defaultOrganizerEmails: string[] = functionsConfig.organizerEmails;
  */
 export const defaultSessionDurationHours: number =
   functionsConfig.defaultSessionDurationHours;
+
+/**
+ * Bootstrap fallback RepairMonitor submission mode when `settings/system.repairMonitorMode`
+ * is unset (`'DISABLED'` in open-source defaults).
+ */
+export const defaultRepairMonitorMode: RepairMonitorMode =
+  functionsConfig.defaultRepairMonitorMode;
