@@ -8,4 +8,5 @@ import type { FunctionsDefaultedConfig } from "./config.schema";
 export const DEFAULT_FUNCTIONS_CONFIG: FunctionsDefaultedConfig = {
   organizerEmails: [],
   defaultSessionDurationHours: 3,
+  defaultRepairMonitorMode: "DISABLED",
 };

@@ -119,15 +119,17 @@ describe('Split Café Configuration Schema, Defaults & Validation', () => {
 });
 
 describe('Cloud Functions Split Config & Fail-Closed Bootstrap Consistency', () => {
-  it('defaults backend organizerEmails to empty array (fail-closed) and session duration to 3 hours', () => {
+  it('defaults backend organizerEmails to empty array (fail-closed), session duration to 3 hours, and RepairMonitor mode to DISABLED', () => {
     expect(DEFAULT_FUNCTIONS_CONFIG).toEqual({
       organizerEmails: [],
       defaultSessionDurationHours: 3,
+      defaultRepairMonitorMode: 'DISABLED',
     });
 
     const resolvedDefault = resolveFunctionsConfig({});
     expect(resolvedDefault.organizerEmails).toEqual([]);
     expect(resolvedDefault.defaultSessionDurationHours).toBe(3);
+    expect(resolvedDefault.defaultRepairMonitorMode).toBe('DISABLED');
 
     // Backend authUtils fails closed when both Firestore and bootstrap organizerEmails are empty
     expect(isBackendAuthorizedOrganizer('someone@gmail.com', resolvedDefault.organizerEmails)).toBe(

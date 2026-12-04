@@ -99,3 +99,5 @@ When you are signed in with an authorised **Organiser Google Account**, two addi
    * Conversely, if an official session was mistakenly marked as a test session, tick **Show Test Sessions** and click **Mark as Official** on its row to restore it to the official impact metrics.
 3. **Permanently Purging Historical Test Sessions:**
    * To permanently delete historical test sessions and all of their subcollections from Firestore, use the administrator CLI script documented in **[`docs/MANAGE_SESSIONS_CLI.md`](../MANAGE_SESSIONS_CLI.md)** (`npm run manage-sessions -- --list` / `--purge`).
+4. **Automated RepairMonitor.org Synchronisation:**
+   * Authorised organisers also see the **RepairMonitor.org Automated Submissions** bar above the Session Archive table to configure Secret Manager credentials, switch between `Disabled`, `Dry-Run`, `Save Draft`, and `Complete Repair` modes, and run per-session **Dry-Run** or **Sync / Retry Failed** actions. For initial setup (`gcloud` Secret Manager IAM permissions and account verification), see **[`docs/REPAIRMONITOR_SETUP.md`](../REPAIRMONITOR_SETUP.md)**.

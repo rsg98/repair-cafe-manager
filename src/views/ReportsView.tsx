@@ -3,8 +3,9 @@
  *
  * Station 5: Community Impact & Repair Reports View.
  * Displays cumulative environmental and repair metrics across official finalized
- * sessions, category breakdown charts, grant-ready CSV exports, and an organiser
- * Monthly Session Archive with retroactive Test/Official classification controls.
+ * sessions, category breakdown charts, grant-ready CSV exports, RepairMonitor.org
+ * Secret Manager credentials & runtime mode controls, and an organiser Monthly
+ * Session Archive with retroactive Test/Official classification and sync actions.
  */
 
 import React, { useState, useEffect } from 'react';
@@ -19,20 +20,40 @@ import {
   Calendar,
   Layers,
   PieChart,
-  FlaskConical
+  FlaskConical,
+  Globe,
+  KeyRound,
+  RefreshCw,
+  AlertTriangle,
+  X,
 } from 'lucide-react';
-import { SessionAnalytics } from '../types';
+import {
+  SessionAnalytics,
+  SystemSettings,
+  RepairMonitorMode,
+  SessionRepairMonitorSummary,
+} from '../types';
 import {
   listAllAnalytics,
   filterAnalyticsForReporting,
   computeOfficialImpactTotals,
   resolveSessionVolunteerHours,
   exportAnalyticsToCsv,
-  triggerCsvDownload
+  triggerCsvDownload,
 } from '../services/analyticsService';
 import { setSessionTestStatus } from '../services/sessionService';
+import {
+  updateRepairMonitorMode,
+  triggerRepairMonitorSync,
+} from '../services/repairMonitorService';
+import { RepairMonitorSettingsModal } from '../components/reports/RepairMonitorSettingsModal';
 import { useAuth } from '../hooks/useAuth';
 import { cafeConfig } from '../config/cafe.config';
+
+export interface ReportsViewProps {
+  /** Optional global system settings document (`settings/system`). */
+  systemSettings?: SystemSettings | null;
+}
 
 /** Props for a single metric card in the cumulative impact summary grid. */
 interface KpiMetricCardProps {
@@ -55,7 +76,7 @@ const KpiMetricCard: React.FC<KpiMetricCardProps> = ({
   icon,
   primaryValue,
   unitLabel,
-  caption
+  caption,
 }) => (
   // Card container with rounded border and subtle shadow
   <div className="bg-white p-5 sm:p-6 rounded-3xl border border-slate-200 shadow-sm relative overflow-hidden">
@@ -75,12 +96,89 @@ const KpiMetricCard: React.FC<KpiMetricCardProps> = ({
   </div>
 );
 
+/**
+ * Renders an accessible WCAG 2.2 AA status pill summarising a session's RepairMonitor sync state.
+ */
+function renderRepairMonitorBadge(
+  isTest: boolean | undefined,
+  sync: SessionRepairMonitorSummary | undefined
+): React.ReactNode {
+  if (isTest) {
+    return (
+      <span className="inline-block px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 text-[11px] font-bold">
+        Excluded (Test)
+      </span>
+    );
+  }
+  if (!sync) {
+    return (
+      <span className="inline-block px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-bold">
+        Not Synced
+      </span>
+    );
+  }
+
+  if (sync.status === 'RUNNING') {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-100 text-blue-900 border border-blue-300 text-[11px] font-bold">
+        <RefreshCw className="h-3 w-3 animate-spin" aria-hidden="true" />
+        Syncing...
+      </span>
+    );
+  }
+
+  if (sync.status === 'PARTIAL_FAILURE' || sync.failedCount > 0) {
+    return (
+      <span
+        title={sync.lastError || `${sync.failedCount} item(s) failed`}
+        className="inline-block px-2 py-0.5 rounded-lg bg-rose-100 text-rose-950 border border-rose-300 text-[11px] font-bold"
+      >
+        Failed ({sync.failedCount}) • Sent ({sync.syncedCount + sync.draftCount})
+      </span>
+    );
+  }
+
+  if (sync.status === 'DRY_RUN_COMPLETED') {
+    return (
+      <span className="inline-block px-2 py-0.5 rounded-lg bg-blue-50 text-blue-900 border border-blue-200 text-[11px] font-bold">
+        Dry-Run Valid
+      </span>
+    );
+  }
+
+  if (sync.draftCount > 0 && sync.syncedCount === 0) {
+    return (
+      <span className="inline-block px-2 py-0.5 rounded-lg bg-sky-100 text-sky-950 border border-sky-300 text-[11px] font-bold">
+        Drafts ({sync.draftCount})
+      </span>
+    );
+  }
+
+  const totalPublished = sync.syncedCount + sync.draftCount;
+  const deferredSuffix =
+    sync.deferredTakenHomeCount > 0
+      ? ` • ${sync.deferredTakenHomeCount} Deferred`
+      : '';
+  return (
+    <span className="inline-block px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-950 border border-emerald-300 text-[11px] font-bold">
+      Synced ({totalPublished}){deferredSuffix}
+    </span>
+  );
+}
+
 /** Props for a single row in the Monthly Session Archive table. */
 interface SessionArchiveRowProps {
   item: SessionAnalytics;
   isAdmin: boolean;
   isUpdating: boolean;
+  isSyncingRepairMonitor: boolean;
+  repairMonitorConfigured: boolean;
+  repairMonitorMode: RepairMonitorMode;
   onToggleTestStatus: (item: SessionAnalytics) => void;
+  onRunRepairMonitor: (
+    item: SessionAnalytics,
+    options: { dryRun: boolean; retryFailedOnly?: boolean }
+  ) => void;
 }
 
 /**
@@ -90,75 +188,150 @@ const SessionArchiveRow: React.FC<SessionArchiveRowProps> = ({
   item,
   isAdmin,
   isUpdating,
-  onToggleTestStatus
-}) => (
-  // Highlight test session rows with a soft amber tint
-  <tr
-    className={`transition-colors ${
-      item.isTest
-        ? 'bg-amber-50/40 text-slate-600 hover:bg-amber-50/70'
-        : 'hover:bg-slate-50'
-    }`}
-  >
-    {/* Session date, name, and optional TEST session badge */}
-    <td className="py-3.5 px-4 font-mono text-xs text-slate-600">{item.date}</td>
-    <td className="py-3.5 px-4 font-bold text-slate-900">
-      <span>{item.sessionName}</span>
-      {item.isTest && (
-        <span className="ml-2 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 font-black text-[10px] uppercase tracking-wider">
-          TEST
-        </span>
-      )}
-    </td>
-    {/* Item counts, success rate, and weight diverted */}
-    <td className="py-3.5 px-4">{item.totalItems}</td>
-    <td className="py-3.5 px-4 text-emerald-700 font-bold">{item.repairedCount}</td>
-    <td className="py-3.5 px-4 font-bold">{item.successRatePercent}%</td>
-    <td className="py-3.5 px-4 font-mono">{item.totalWeightDivertedKg} kg</td>
-    {/* Logged repair hours, total volunteer hours (attendees × session length), attendance, and PAT fail rate */}
-    <td className="py-3.5 px-4 font-mono">
-      {Math.round(((item.totalRepairTimeMinutes || 0) / 60) * 10) / 10} hrs
-    </td>
-    <td className="py-3.5 px-4 font-mono font-bold text-indigo-800">
-      {resolveSessionVolunteerHours(item)} hrs
-    </td>
-    <td className="py-3.5 px-4 font-mono">{item.volunteerCount ?? 0}</td>
-    <td className="py-3.5 px-4 text-xs font-mono">
-      {item.patFailureRatePercent ? `${item.patFailureRatePercent}%` : '0%'}
-    </td>
-    {/* Organiser action to retroactively mark session as Test or Official */}
-    {isAdmin && (
-      <td className="py-3.5 px-4 text-right whitespace-nowrap">
-        <button
-          type="button"
-          disabled={isUpdating}
-          onClick={() => onToggleTestStatus(item)}
-          className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors disabled:opacity-50 ${
-            item.isTest
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
-              : 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
-          }`}
-        >
-          {item.isTest ? 'Mark as Official' : 'Mark as Test'}
-        </button>
+  isSyncingRepairMonitor,
+  repairMonitorConfigured,
+  repairMonitorMode,
+  onToggleTestStatus,
+  onRunRepairMonitor,
+}) => {
+  const hasFailures = (item.repairMonitorSync?.failedCount ?? 0) > 0;
+  const canLiveSync =
+    repairMonitorConfigured && !item.isTest && repairMonitorMode !== 'DISABLED';
+
+  return (
+    // Highlight test session rows with a soft amber tint
+    <tr
+      className={`transition-colors ${
+        item.isTest
+          ? 'bg-amber-50/40 text-slate-600 hover:bg-amber-50/70'
+          : 'hover:bg-slate-50'
+      }`}
+    >
+      {/* Session date, name, and optional TEST session badge */}
+      <td className="py-3.5 px-4 font-mono text-xs text-slate-600">{item.date}</td>
+      <td className="py-3.5 px-4 font-bold text-slate-900">
+        <span>{item.sessionName}</span>
+        {item.isTest && (
+          <span className="ml-2 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 font-black text-[10px] uppercase tracking-wider">
+            TEST
+          </span>
+        )}
       </td>
-    )}
-  </tr>
-);
+      {/* Item counts, success rate, and weight diverted */}
+      <td className="py-3.5 px-4">{item.totalItems}</td>
+      <td className="py-3.5 px-4 text-emerald-700 font-bold">{item.repairedCount}</td>
+      <td className="py-3.5 px-4 font-bold">{item.successRatePercent}%</td>
+      <td className="py-3.5 px-4 font-mono">{item.totalWeightDivertedKg} kg</td>
+      {/* Logged repair hours, total volunteer hours (attendees × session length), attendance, and PAT fail rate */}
+      <td className="py-3.5 px-4 font-mono">
+        {Math.round(((item.totalRepairTimeMinutes || 0) / 60) * 10) / 10} hrs
+      </td>
+      <td className="py-3.5 px-4 font-mono font-bold text-indigo-800">
+        {resolveSessionVolunteerHours(item)} hrs
+      </td>
+      <td className="py-3.5 px-4 font-mono">{item.volunteerCount ?? 0}</td>
+      <td className="py-3.5 px-4 text-xs font-mono">
+        {item.patFailureRatePercent ? `${item.patFailureRatePercent}%` : '0%'}
+      </td>
+      {/* Organiser RepairMonitor sync status column */}
+      {isAdmin && (
+        <td className="py-3.5 px-4 whitespace-nowrap">
+          {renderRepairMonitorBadge(item.isTest, item.repairMonitorSync)}
+        </td>
+      )}
+      {/* Organiser actions: Dry-Run, Sync/Retry, and Test/Official classification */}
+      {isAdmin && (
+        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+          <div className="inline-flex items-center justify-end gap-1.5">
+            {repairMonitorConfigured && !item.isTest && (
+              <button
+                type="button"
+                disabled={isSyncingRepairMonitor || isUpdating}
+                onClick={() => onRunRepairMonitor(item, { dryRun: true })}
+                className="px-2.5 py-1 rounded-lg text-xs font-bold border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 transition-colors disabled:opacity-50"
+              >
+                {isSyncingRepairMonitor ? 'Running...' : 'Dry-Run'}
+              </button>
+            )}
+            {canLiveSync && repairMonitorMode !== 'DRY_RUN' && (
+              <button
+                type="button"
+                disabled={isSyncingRepairMonitor || isUpdating}
+                onClick={() =>
+                  onRunRepairMonitor(item, {
+                    dryRun: false,
+                    retryFailedOnly: hasFailures,
+                  })
+                }
+                className="px-2.5 py-1 rounded-lg text-xs font-bold border border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100 transition-colors disabled:opacity-50"
+              >
+                {hasFailures ? 'Retry Failed' : 'Sync'}
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={isUpdating || isSyncingRepairMonitor}
+              onClick={() => onToggleTestStatus(item)}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors disabled:opacity-50 ${
+                item.isTest
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                  : 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
+              }`}
+            >
+              {item.isTest ? 'Mark as Official' : 'Mark as Test'}
+            </button>
+          </div>
+        </td>
+      )}
+    </tr>
+  );
+};
 
 /**
  * Station 5: Community Impact & Repair Reports View.
- * Coordinates cumulative official KPI cards, category breakdown bars, and the
- * Monthly Session Archive table with organiser test-session filtering.
+ * Coordinates cumulative official KPI cards, category breakdown bars, RepairMonitor
+ * integration controls, and the Monthly Session Archive table.
  */
-export const ReportsView: React.FC = () => {
-  // Check organiser status to enable retroactive test/official session classification
+export const ReportsView: React.FC<ReportsViewProps> = ({
+  systemSettings = null,
+}) => {
+  // Check organiser status to enable RepairMonitor settings and session classification
   const { isAdmin } = useAuth();
   const [analyticsList, setAnalyticsList] = useState<SessionAnalytics[]>([]);
   const [loading, setLoading] = useState(true);
   // Toggle whether test sessions are shown in the Monthly Session Archive table
   const [showTestSessions, setShowTestSessions] = useState(false);
   const [updatingSessionId, setUpdatingSessionId] = useState<string | null>(null);
+
+  // RepairMonitor runtime state hydrated from systemSettings with optimistic updates
+  const [rmConfigured, setRmConfigured] = useState<boolean>(
+    Boolean(systemSettings?.repairMonitorConfigured)
+  );
+  const [rmUsername, setRmUsername] = useState<string | undefined>(
+    systemSettings?.repairMonitorUsername
+  );
+  const [rmCafeNumber, setRmCafeNumber] = useState<string | undefined>(
+    systemSettings?.repairMonitorCafeNumber
+  );
+  const [rmMode, setRmMode] = useState<RepairMonitorMode>(
+    systemSettings?.repairMonitorMode ?? 'DISABLED'
+  );
+  const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [updatingMode, setUpdatingMode] = useState(false);
+  const [syncingSessionId, setSyncingSessionId] = useState<string | null>(null);
+  const [rmFeedback, setRmFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  // Keep local RepairMonitor settings synchronised when live systemSettings updates
+  useEffect(() => {
+    if (!systemSettings) return;
+    setRmConfigured(Boolean(systemSettings.repairMonitorConfigured));
+    setRmUsername(systemSettings.repairMonitorUsername);
+    setRmCafeNumber(systemSettings.repairMonitorCafeNumber);
+    setRmMode(systemSettings.repairMonitorMode ?? 'DISABLED');
+  }, [systemSettings]);
 
   useEffect(() => {
     // Load all finalized session analytics snapshots on mount
@@ -225,11 +398,115 @@ export const ReportsView: React.FC = () => {
     }
   };
 
+  // Update runtime RepairMonitor submission mode in settings/system
+  const handleModeChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const nextMode = e.target.value as RepairMonitorMode;
+    const prevMode = rmMode;
+    setRmMode(nextMode);
+    setUpdatingMode(true);
+    setRmFeedback(null);
+
+    try {
+      await updateRepairMonitorMode(nextMode);
+      setRmFeedback({
+        type: 'success',
+        text: `RepairMonitor submission mode updated to ${nextMode}.`,
+      });
+    } catch (err: unknown) {
+      setRmMode(prevMode);
+      const message =
+        err instanceof Error ? err.message : 'Failed to update RepairMonitor mode.';
+      setRmFeedback({ type: 'error', text: message });
+    } finally {
+      setUpdatingMode(false);
+    }
+  };
+
+  // Trigger a per-session Dry-Run, full Sync, or Retry Failed call via the Callable API shim
+  const handleRunRepairMonitor = async (
+    item: SessionAnalytics,
+    options: { dryRun: boolean; retryFailedOnly?: boolean }
+  ) => {
+    if (!options.dryRun) {
+      const actionDesc =
+        rmMode === 'SAVE_DRAFT'
+          ? 'submit eligible repairs as DRAFTS (Outstanding Repairs queue)'
+          : 'COMPLETE and publish eligible repairs';
+      if (
+        !confirm(
+          `Ready to ${actionDesc} on repairmonitor.org for "${item.sessionName}" (${item.date})?`
+        )
+      ) {
+        return;
+      }
+    }
+
+    setSyncingSessionId(item.sessionId);
+    setRmFeedback(null);
+
+    try {
+      const res = await triggerRepairMonitorSync({
+        sessionId: item.sessionId,
+        modeOverride: options.dryRun
+          ? 'DRY_RUN'
+          : rmMode === 'DISABLED'
+            ? 'SAVE_DRAFT'
+            : rmMode,
+        retryFailedOnly: options.retryFailedOnly,
+      });
+
+      setAnalyticsList((prev) =>
+        prev.map((a) =>
+          a.sessionId === item.sessionId
+            ? { ...a, repairMonitorSync: res.summary }
+            : a
+        )
+      );
+
+      const s = res.summary;
+      if (options.dryRun) {
+        setRmFeedback({
+          type: s.failedCount > 0 ? 'error' : 'success',
+          text: `Dry-Run for "${item.sessionName}": ${s.failedCount} validation error(s), ${s.deferredTakenHomeCount} deferred Taken Home, ${s.skippedCount} unassessed walk-aways skipped (zero POSTs sent).`,
+        });
+      } else {
+        setRmFeedback({
+          type: s.failedCount > 0 ? 'error' : 'success',
+          text: `RepairMonitor sync for "${item.sessionName}": ${s.syncedCount} completed, ${s.draftCount} saved as draft, ${s.failedCount} failed, ${s.deferredTakenHomeCount} deferred Taken Home.`,
+        });
+      }
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : 'RepairMonitor request failed.';
+      setRmFeedback({ type: 'error', text: message });
+    } finally {
+      setSyncingSessionId(null);
+    }
+  };
+
   // Sort categories by highest item volume first
   const categoryEntries = Object.entries(totals.categories).sort((a, b) => b[1] - a[1]);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 my-6 space-y-8">
+      {/* RepairMonitor Credentials Modal (Organisers Only) */}
+      {isAdmin && (
+        <RepairMonitorSettingsModal
+          isOpen={isSettingsModalOpen}
+          configured={rmConfigured}
+          currentUsername={rmUsername}
+          currentCafeNumber={rmCafeNumber}
+          currentMode={rmMode}
+          onClose={() => setIsSettingsModalOpen(false)}
+          onUpdated={(next) => {
+            setRmConfigured(next.configured);
+            setRmUsername(next.username);
+            setRmCafeNumber(next.cafeNumber);
+            setRmMode(next.mode);
+          }}
+        />
+      )}
+
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-slate-200">
         <div>
@@ -347,6 +624,101 @@ export const ReportsView: React.FC = () => {
         </div>
       )}
 
+      {/* Organiser RepairMonitor.org Integration Controls */}
+      {isAdmin && (
+        <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 space-y-4">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                  <Globe className="h-5 w-5 text-emerald-700" aria-hidden="true" />
+                  RepairMonitor.org Automated Submissions
+                </h3>
+                {rmConfigured ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 border border-emerald-300 text-emerald-950 text-xs font-bold">
+                    Connected: {rmUsername || 'Configured'}
+                    {rmCafeNumber ? ` (Café #${rmCafeNumber})` : ''}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-300 text-slate-700 text-xs font-bold">
+                    Not Configured
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-600">
+                Automatically submits eligible repair outcomes in the background when an official session is finalised.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2">
+                <label
+                  htmlFor="reports-repairmonitor-mode"
+                  className="text-xs font-bold text-slate-700 whitespace-nowrap"
+                >
+                  Auto-Sync Mode:
+                </label>
+                <select
+                  id="reports-repairmonitor-mode"
+                  disabled={!rmConfigured || updatingMode}
+                  value={rmMode}
+                  onChange={handleModeChange}
+                  className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-900 disabled:opacity-50"
+                >
+                  <option value="DISABLED">Disabled</option>
+                  <option value="DRY_RUN">Dry-Run Only (Validate, Zero Posts)</option>
+                  <option value="SAVE_DRAFT">Save Draft (Outstanding Repairs Queue)</option>
+                  <option value="COMPLETE_REPAIR">Complete Repair (Publish Live)</option>
+                </select>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsSettingsModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 transition-colors"
+              >
+                <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                {rmConfigured ? 'Manage Credentials' : 'Configure Credentials'}
+              </button>
+            </div>
+          </div>
+
+          {rmFeedback && (
+            <div
+              role={rmFeedback.type === 'error' ? 'alert' : 'status'}
+              className={`p-3.5 rounded-2xl border text-xs font-semibold flex items-start justify-between gap-2 ${
+                rmFeedback.type === 'error'
+                  ? 'bg-rose-50 border-rose-300 text-rose-950'
+                  : 'bg-emerald-50 border-emerald-300 text-emerald-950'
+              }`}
+            >
+              <div className="flex items-start gap-2">
+                {rmFeedback.type === 'error' ? (
+                  <AlertTriangle
+                    className="h-4 w-4 text-rose-700 flex-shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <CheckCircle2
+                    className="h-4 w-4 text-emerald-700 flex-shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                )}
+                <span>{rmFeedback.text}</span>
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss RepairMonitor status message"
+                onClick={() => setRmFeedback(null)}
+                className="p-1 rounded-lg hover:bg-black/5"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Historical Sessions Archive Table */}
       <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
@@ -378,11 +750,11 @@ export const ReportsView: React.FC = () => {
         </div>
 
         {loading ? (
-          <div className="py-8 text-center text-slate-500 text-sm">
+          <div className="py-8 text-center text-slate-600 text-sm">
             Loading session impact reports...
           </div>
         ) : visibleAnalytics.length === 0 ? (
-          <div className="py-12 text-center text-slate-500 text-sm">
+          <div className="py-12 text-center text-slate-600 text-sm">
             {/* Empty state icon and helper text */}
             <Layers className="h-10 w-10 text-slate-300 mx-auto mb-3" aria-hidden="true" />
             {analyticsList.length === 0
@@ -404,9 +776,10 @@ export const ReportsView: React.FC = () => {
                   <th scope="col" className="py-3 px-4">Weight Diverted</th>
                   <th scope="col" className="py-3 px-4">Repair Hours</th>
                   <th scope="col" className="py-3 px-4">Total Volunteer Hours</th>
-                  {/* Additional column headers for attendance, PAT failure rate, and admin actions */}
+                  {/* Additional column headers for attendance, PAT failure rate, RepairMonitor, and admin actions */}
                   <th scope="col" className="py-3 px-4">Attending Volunteers</th>
                   <th scope="col" className="py-3 px-4">PAT Fail Rate</th>
+                  {isAdmin && <th scope="col" className="py-3 px-4">RepairMonitor</th>}
                   {isAdmin && <th scope="col" className="py-3 px-4 text-right">Actions</th>}
                 </tr>
               </thead>
@@ -418,7 +791,11 @@ export const ReportsView: React.FC = () => {
                     item={a}
                     isAdmin={isAdmin}
                     isUpdating={updatingSessionId === a.sessionId}
+                    isSyncingRepairMonitor={syncingSessionId === a.sessionId}
+                    repairMonitorConfigured={rmConfigured}
+                    repairMonitorMode={rmMode}
                     onToggleTestStatus={handleToggleTestStatus}
+                    onRunRepairMonitor={handleRunRepairMonitor}
                   />
                 ))}
               </tbody>
@@ -429,4 +806,3 @@ export const ReportsView: React.FC = () => {
     </div>
   );
 };
-

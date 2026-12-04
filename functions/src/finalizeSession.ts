@@ -9,6 +9,7 @@ import { onCall, HttpsError, CallableRequest } from "firebase-functions/v2/https
 import { initializeApp, getApps } from "firebase-admin/app";
 import {
   getFirestore,
+  Firestore,
   FieldValue,
   DocumentReference,
   QueryDocumentSnapshot,
@@ -20,12 +21,12 @@ import {
   resolveEffectiveOrganizerEmails,
 } from "./authUtils";
 
-// Initialize the default Firebase Admin app if not already initialized
-if (!getApps().length) {
-  initializeApp();
+function getDb(): Firestore {
+  if (!getApps().length) {
+    initializeApp();
+  }
+  return getFirestore();
 }
-
-const db = getFirestore();
 
 /** Pair of Firestore document references queued for GDPR PII redaction. */
 interface RedactionPair {
@@ -58,7 +59,7 @@ interface FinalizeMetricsAccumulator {
  * Verifies that the callable request is from an authenticated organiser with an
  * `admin` claim or an email matching configured organiser accounts/domains.
  */
-async function verifyOrganizerCaller(request: CallableRequest): Promise<void> {
+export async function verifyOrganizerCaller(request: CallableRequest): Promise<void> {
   // Reject unauthenticated requests immediately
   if (!request.auth || !request.auth.token) {
     throw new HttpsError(
@@ -76,7 +77,7 @@ async function verifyOrganizerCaller(request: CallableRequest): Promise<void> {
   // Read dynamically configured organiser emails from Firestore settings/system
   let firestoreAllowed: string[] = [];
   try {
-    const settingsSnap = await db.collection("settings").doc("system").get();
+    const settingsSnap = await getDb().collection("settings").doc("system").get();
     const data = settingsSnap.data();
     if (settingsSnap.exists && Array.isArray(data?.organizerEmails)) {
       firestoreAllowed = data.organizerEmails;
@@ -176,6 +177,7 @@ function tallyRepairDoc(
  * `private/customer` redaction for unresolved `TAKEN_HOME` items until an organiser resolves them.
  */
 async function commitRedactionPairsInChunks(pairs: RedactionPair[]): Promise<void> {
+  const db = getDb();
   // Process 200 repair items (at most 400 writes) per Firestore batch
   const CHUNK_SIZE = 200;
   for (let i = 0; i < pairs.length; i += CHUNK_SIZE) {
@@ -278,6 +280,7 @@ export const finalizeSession = onCall(async (request) => {
   }
 
   // 2. Load the target session document and its repairs subcollection
+  const db = getDb();
   const sessionRef = db.collection("sessions").doc(sessionId);
   const sessionSnap = await sessionRef.get();
   if (!sessionSnap.exists) {
@@ -311,7 +314,8 @@ export const finalizeSession = onCall(async (request) => {
   await commitRedactionPairsInChunks(acc.redactionPairs);
   const analyticsDoc = buildAnalyticsSummaryDoc(sessionId, sessionData, acc);
   const batch = db.batch();
-  batch.set(db.collection("analytics").doc(sessionId), analyticsDoc);
+  // Merge analytics summary so any pre-existing repairMonitorSync summary is preserved
+  batch.set(db.collection("analytics").doc(sessionId), analyticsDoc, { merge: true });
   batch.update(sessionRef, {
     status: "FINALIZED",
     finalizedAt: FieldValue.serverTimestamp(),

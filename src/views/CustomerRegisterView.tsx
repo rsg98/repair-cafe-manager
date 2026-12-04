@@ -239,7 +239,7 @@ export const CustomerRegisterView: React.FC<CustomerRegisterViewProps> = ({ sess
       return;
     }
 
-    // Build submission items with concatenated brandModel (from Brand, Model, and Item Type)
+    // Build submission items with concatenated brandModel plus structured itemType, brand, and model
     const normalizedItems = items.map((item) => ({
       category: item.category,
       brandModel: formatItemBrandModel({
@@ -248,6 +248,9 @@ export const CustomerRegisterView: React.FC<CustomerRegisterViewProps> = ({ sess
         model: item.model,
         fallbackBrandModel: item.brandModel
       }),
+      itemType: item.itemType.trim() || undefined,
+      brand: item.brand.trim() || undefined,
+      model: item.model.trim() || undefined,
       faultDescription: item.faultDescription.trim(),
       powerType: item.powerType
     }));

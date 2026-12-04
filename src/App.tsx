@@ -247,7 +247,10 @@ const AppShell: React.FC = () => {
                     <Route path="/fixer" element={<FixerStationView session={session} />} />
                   )}
                   {allowedViews.includes('reports') && (
-                    <Route path="/reports" element={<ReportsView />} />
+                    <Route
+                      path="/reports"
+                      element={<ReportsView systemSettings={systemSettings} />}
+                    />
                   )}
                   <Route path="*" element={<Navigate to={defaultRoute} replace />} />
                 </Routes>

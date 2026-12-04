@@ -35,9 +35,11 @@ import {
   Session,
   RepairItem,
   RepairOutcome,
+  RepairFailedReasonId,
   RepairPhoto,
   MAX_PHOTOS_PER_REPAIR
 } from '../types';
+import { REPAIR_FAILED_REASON_OPTIONS } from '../utils/repairMonitorValidation';
 import { useVolunteerPin } from '../hooks/useVolunteerPin';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
 import { useRegisterUnsavedWork } from '../context/UnsavedWorkContext';
@@ -103,6 +105,8 @@ export const FixerStationView: React.FC<FixerStationViewProps> = ({ session }) =
   const [diagnosis, setDiagnosis] = useState('');
   const [repairNotes, setRepairNotes] = useState('');
   const [partsUsed, setPartsUsed] = useState('');
+  const [unfixableReasonId, setUnfixableReasonId] = useState<RepairFailedReasonId | ''>('');
+  const [repairabilityScore, setRepairabilityScore] = useState<number | null>(null);
   const [submittingRepair, setSubmittingRepair] = useState(false);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
 
@@ -174,7 +178,9 @@ export const FixerStationView: React.FC<FixerStationViewProps> = ({ session }) =
     setDiagnosis('');
     setRepairNotes('');
     setPartsUsed('');
-    // Clear saved and staged photo queues and close any open modals
+    setUnfixableReasonId('');
+    setRepairabilityScore(null);
+    // Clear saved and staged photo arrays and close any open modals
     setExistingPhotos([]);
     setStagedPhotos([]);
     setPhotoError(null);
@@ -218,6 +224,8 @@ export const FixerStationView: React.FC<FixerStationViewProps> = ({ session }) =
           setDiagnosis(item.repair.diagnosis || '');
           setRepairNotes(item.repair.repairNotes || '');
           setPartsUsed(item.repair.partsUsed || '');
+          setUnfixableReasonId(item.repair.unfixableReasonId || '');
+          setRepairabilityScore(item.repair.repairabilityScore ?? null);
           setWeightKg(item.item.weightKg !== undefined ? String(item.item.weightKg) : '1.5');
 
           // Hydrate fixerName if not already selected on this tablet
@@ -243,6 +251,8 @@ export const FixerStationView: React.FC<FixerStationViewProps> = ({ session }) =
           setDiagnosis('');
           setRepairNotes('');
           setPartsUsed('');
+          setUnfixableReasonId('');
+          setRepairabilityScore(null);
           setWeightKg(item.item.weightKg !== undefined ? String(item.item.weightKg) : '1.5');
           setExistingPhotos([]);
         }
@@ -374,6 +384,8 @@ export const FixerStationView: React.FC<FixerStationViewProps> = ({ session }) =
         diagnosis: diagnosis.trim(),
         repairNotes: repairNotes.trim(),
         partsUsed: partsUsed.trim(),
+        unfixableReasonId: outcome === 'UNFIXABLE' && unfixableReasonId ? unfixableReasonId : undefined,
+        repairabilityScore: repairabilityScore ?? undefined,
         weightKg: parseFloat(weightKg) || undefined,
         isMainsPower: isMains,
         existingPhotoCount: existingPhotos.length,
@@ -698,6 +710,33 @@ export const FixerStationView: React.FC<FixerStationViewProps> = ({ session }) =
                   </p>
                 </button>
               </div>
+
+              {/* Conditional Right-to-Repair Barrier Dropdown (shown only when UNFIXABLE is selected) */}
+              {outcome === 'UNFIXABLE' && (
+                <div className="mt-4 p-4 rounded-2xl bg-rose-50/60 border border-rose-200">
+                  <label
+                    htmlFor="fixer-unfixable-reason"
+                    className="block text-xs font-bold text-rose-950 mb-1.5"
+                  >
+                    Why couldn&apos;t it be repaired? (Optional — Right-to-Repair Barrier)
+                  </label>
+                  <select
+                    id="fixer-unfixable-reason"
+                    value={unfixableReasonId}
+                    onChange={(e) =>
+                      setUnfixableReasonId(e.target.value as RepairFailedReasonId | '')
+                    }
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 font-medium focus:outline-none focus:ring-2 focus:ring-rose-500"
+                  >
+                    <option value="">— Select reason if known (Optional) —</option>
+                    {REPAIR_FAILED_REASON_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
 
             {/* Repair Duration (Minutes) & Weight */}
@@ -815,6 +854,50 @@ export const FixerStationView: React.FC<FixerStationViewProps> = ({ session }) =
                   onChange={(e) => setPartsUsed(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
+              </div>
+
+              {/* Optional Reparability Rating (1 = Difficult, 10 = Easy) for RepairMonitor */}
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <span
+                    id="fixer-repairability-group-label"
+                    className="block text-xs font-bold text-slate-700"
+                  >
+                    Reparability of Product (Optional — 1 = Difficult, 10 = Easy)
+                  </span>
+                  {repairabilityScore !== null && (
+                    <button
+                      type="button"
+                      onClick={() => setRepairabilityScore(null)}
+                      className="text-xs font-semibold text-slate-600 hover:text-slate-900 underline"
+                    >
+                      Clear rating
+                    </button>
+                  )}
+                </div>
+                <div
+                  role="group"
+                  aria-labelledby="fixer-repairability-group-label"
+                  className="grid grid-cols-5 sm:grid-cols-10 gap-1.5"
+                >
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((score) => (
+                    <button
+                      key={score}
+                      type="button"
+                      aria-pressed={repairabilityScore === score}
+                      onClick={() =>
+                        setRepairabilityScore((prev) => (prev === score ? null : score))
+                      }
+                      className={`min-h-[40px] py-2 rounded-xl text-xs font-bold font-mono border transition-all ${
+                        repairabilityScore === score
+                          ? 'bg-blue-600 text-white border-blue-700 shadow-sm'
+                          : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
+                      }`}
+                    >
+                      {score}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 

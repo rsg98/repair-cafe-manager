@@ -592,18 +592,23 @@ export async function recalculateSessionAnalytics(
   }
 
   // Compute updated SessionAnalytics snapshot from current repair documents
-  const updatedAnalytics = calculateSessionAnalytics(
-    sessionId,
-    sessionName,
-    sessionDate,
-    repairs,
-    preservedFinalizedAt,
-    volunteerCount,
-    isTest,
-    sessionDurationHours
-  );
-  // Persist updated analytics snapshot and return it to caller
-  await setDoc(analyticsRef, updatedAnalytics);
+  const preservedSync =
+    existingAnalytics?.repairMonitorSync ?? sessionData?.repairMonitorSync;
+  const updatedAnalytics: SessionAnalytics = removeUndefined({
+    ...calculateSessionAnalytics(
+      sessionId,
+      sessionName,
+      sessionDate,
+      repairs,
+      preservedFinalizedAt,
+      volunteerCount,
+      isTest,
+      sessionDurationHours
+    ),
+    ...(preservedSync ? { repairMonitorSync: preservedSync } : {}),
+  });
+  // Persist updated analytics snapshot (merging to preserve any concurrent sync fields) and return it to caller
+  await setDoc(analyticsRef, updatedAnalytics, { merge: true });
   return updatedAnalytics;
 }
 

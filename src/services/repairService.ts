@@ -37,6 +37,7 @@ import {
   PatInitialOutcome, 
   PatFinalOutcome, 
   RepairOutcome,
+  RepairFailedReasonId,
   PowerType,
   ApplianceClass,
   ItemCategory
@@ -547,6 +548,10 @@ export function buildOrganiserTakenHomeUpdatePayload(params: {
   repairNotes: string;
   /** Optional replacement parts or materials used. */
   partsUsed?: string;
+  /** Optional RepairMonitor unfixable barrier taxonomy ID (when outcome === 'UNFIXABLE'). */
+  unfixableReasonId?: RepairFailedReasonId;
+  /** Optional RepairMonitor reparability rating from 1 (difficult) to 10 (easy). */
+  repairabilityScore?: number;
   /** Optional item weight in kilograms for landfill diversion tracking. */
   weightKg?: number;
   /** Total count of attached item photos (0..MAX_PHOTOS_PER_REPAIR). */
@@ -571,6 +576,17 @@ export function buildOrganiserTakenHomeUpdatePayload(params: {
   const nextStatus = calculateNextStatusOnOrganiserTakenHomeUpdate(params.outcome);
   const shouldRedactCustomerPii = params.outcome !== 'TAKEN_HOME';
   const originalTakenHomeAt = params.existingTakenHome?.takenHomeAt ?? timestamp;
+  const validUnfixableReason =
+    params.outcome === 'UNFIXABLE' && params.unfixableReasonId
+      ? params.unfixableReasonId
+      : undefined;
+  const validRepairability =
+    typeof params.repairabilityScore === 'number' &&
+    Number.isInteger(params.repairabilityScore) &&
+    params.repairabilityScore >= 1 &&
+    params.repairabilityScore <= 10
+      ? params.repairabilityScore
+      : undefined;
 
   // Build takenHome audit metadata for either interim progress or final resolution
   let takenHomePayload: TakenHomeMetadata;
@@ -588,6 +604,8 @@ export function buildOrganiserTakenHomeUpdatePayload(params: {
       resolvedAt: timestamp,
       resolvedBy: params.organizerEmail?.trim() || undefined,
       finalOutcome: params.outcome,
+      unfixableReasonId: validUnfixableReason,
+      repairabilityScore: validRepairability,
     };
   }
 
@@ -596,7 +614,7 @@ export function buildOrganiserTakenHomeUpdatePayload(params: {
     status: nextStatus,
     wasTakenHome: true,
     takenHome: takenHomePayload,
-    // Populate nested repair record with updated fixer notes, time, and photo count
+    // Populate nested repair record with updated fixer notes, time, Right-to-Repair fields, and photo count
     repair: {
       fixerName: trimmedFixer,
       outcome: params.outcome,
@@ -605,6 +623,8 @@ export function buildOrganiserTakenHomeUpdatePayload(params: {
       // Trim notes, optional parts, and clamp photoCount to >= 0
       repairNotes: params.repairNotes.trim(),
       partsUsed: params.partsUsed?.trim() || undefined,
+      unfixableReasonId: validUnfixableReason,
+      repairabilityScore: validRepairability,
       photoCount: Math.max(0, params.totalPhotoCount),
       repairedAt: timestamp,
     },
@@ -827,10 +847,13 @@ export async function submitRegistration(params: {
       referenceToken: submission.referenceToken,
       customerName: submission.customer.firstName.trim(),
       status: 'REGISTERED',
-      // Populate item category, description, and failsafe powerType
+      // Populate item category, structured type/brand/model, description, and failsafe powerType
       item: {
         category: itemInput.category,
         brandModel: itemInput.brandModel,
+        itemType: itemInput.itemType?.trim() || undefined,
+        brand: itemInput.brand?.trim() || undefined,
+        model: itemInput.model?.trim() || undefined,
         faultDescription: itemInput.faultDescription,
         powerType: itemInput.powerType || getDefaultPowerTypeForCategory(itemInput.category)
       },
@@ -1428,6 +1451,8 @@ export async function submitRepairRecord(params: {
   diagnosis: string;
   repairNotes: string;
   partsUsed?: string;
+  unfixableReasonId?: RepairFailedReasonId;
+  repairabilityScore?: number;
   weightKg?: number;
   isMainsPower: boolean;
   existingTakenHome?: TakenHomeMetadata;
@@ -1443,6 +1468,8 @@ export async function submitRepairRecord(params: {
     existingTakenHome,
     newPhotos = [],
     existingPhotoCount = 0,
+    unfixableReasonId,
+    repairabilityScore,
     ...repairData
   } = params;
 
@@ -1465,10 +1492,21 @@ export async function submitRepairRecord(params: {
   const now = Date.now();
   const nextStatus = calculateNextStatusOnRepair(params.outcome, isMainsPower);
 
-  // Build parent repair record payload including deterministic photoCount (0..2)
+  // Build parent repair record payload including deterministic photoCount (0..2) and optional Right-to-Repair fields
   const repairRef = doc(db, 'sessions', sessionId, 'repairs', repairId);
+  const validUnfixableReason =
+    params.outcome === 'UNFIXABLE' && unfixableReasonId ? unfixableReasonId : undefined;
+  const validRepairability =
+    typeof repairabilityScore === 'number' &&
+    Number.isInteger(repairabilityScore) &&
+    repairabilityScore >= 1 &&
+    repairabilityScore <= 10
+      ? repairabilityScore
+      : undefined;
   const repairPayload: Record<string, unknown> = {
     ...repairData,
+    unfixableReasonId: validUnfixableReason,
+    repairabilityScore: validRepairability,
     photoCount: totalPhotoCount,
     repairedAt: now
   };
@@ -1712,6 +1750,10 @@ export async function submitOrganiserTakenHomeUpdate(params: {
   repairNotes: string;
   /** Optional replacement parts or materials used. */
   partsUsed?: string;
+  /** Optional RepairMonitor unfixable barrier taxonomy ID (when outcome === 'UNFIXABLE'). */
+  unfixableReasonId?: RepairFailedReasonId;
+  /** Optional RepairMonitor reparability rating from 1 (difficult) to 10 (easy). */
+  repairabilityScore?: number;
   /** Optional item weight in kg for landfill diversion calculations. */
   weightKg?: number;
   /** Existing takenHome metadata object if present on the item. */
@@ -1748,8 +1790,10 @@ export async function submitOrganiserTakenHomeUpdate(params: {
       repairTimeMinutes: params.repairTimeMinutes,
       diagnosis: params.diagnosis,
       repairNotes: params.repairNotes,
-      // Forward optional parts, weight, photo count, and organiser audit context
+      // Forward optional parts, Right-to-Repair fields, weight, photo count, and organiser audit context
       partsUsed: params.partsUsed,
+      unfixableReasonId: params.unfixableReasonId,
+      repairabilityScore: params.repairabilityScore,
       weightKg: params.weightKg,
       totalPhotoCount,
       existingTakenHome: params.existingTakenHome,

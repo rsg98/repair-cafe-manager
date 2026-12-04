@@ -1,4 +1,13 @@
 /**
+ * Runtime submission mode for automated RepairMonitor.org synchronisation.
+ */
+export type RepairMonitorMode =
+  | "DISABLED"
+  | "DRY_RUN"
+  | "SAVE_DRAFT"
+  | "COMPLETE_REPAIR";
+
+/**
  * Schema for Firebase Cloud Functions configuration.
  *
  * Unlike the frontend (`src/config/cafe.local.ts`), all backend properties have safe
@@ -19,6 +28,11 @@ export interface FunctionsDefaultedConfig {
    * does not explicitly specify `sessionDurationHours` (Issue #42).
    */
   defaultSessionDurationHours: number;
+  /**
+   * Bootstrap fallback RepairMonitor submission mode used when `settings/system.repairMonitorMode`
+   * has not yet been set by an organiser in `/reports`. Defaults to `'DISABLED'` for clean forks.
+   */
+  defaultRepairMonitorMode: RepairMonitorMode;
 }
 
 export type FunctionsUserConfig = Partial<FunctionsDefaultedConfig>;

@@ -83,6 +83,80 @@ export type RepairOutcome =
   | 'TAKEN_HOME';
 
 /**
+ * Runtime submission mode for automated RepairMonitor.org synchronisation.
+ */
+export type RepairMonitorMode =
+  | 'DISABLED'
+  | 'DRY_RUN'
+  | 'SAVE_DRAFT'
+  | 'COMPLETE_REPAIR';
+
+/**
+ * RepairMonitor.org taxonomy term IDs for `field_repair_failed` ("Why could you not repair it?").
+ */
+export type RepairFailedReasonId =
+  | '19827' // Spare parts not available at repair session
+  | '19828' // Spare parts not available on the market
+  | '19829' // Spare parts too expensive
+  | '19830' // No way to open the product
+  | '19831' // Repair information not available
+  | '19832' // Lack of equipment at repair location
+  | '19833' // Unidentified failure
+  | '19834' // Too time consuming
+  | '19835' // Too worn out
+  | '23953'; // No way to fix the product
+
+/**
+ * Per-item synchronisation status recorded on `RepairItem.repairMonitorSync`.
+ */
+export type RepairItemSyncStatus =
+  | 'SYNCED_COMPLETE'
+  | 'SYNCED_DRAFT'
+  | 'DRY_RUN_VALID'
+  | 'DEFERRED_TAKEN_HOME'
+  | 'SKIPPED_UNASSESSED'
+  | 'FAILED';
+
+/**
+ * Per-item audit state for RepairMonitor.org submission.
+ */
+export interface RepairItemSyncState {
+  status: RepairItemSyncStatus;
+  referenceNumber?: number;
+  referenceId?: string;
+  mode?: RepairMonitorMode;
+  syncedAt?: number;
+  error?: string;
+}
+
+/**
+ * Session-level RepairMonitor synchronisation run status.
+ */
+export type SessionRepairMonitorSyncStatus =
+  | 'IDLE'
+  | 'RUNNING'
+  | 'COMPLETED'
+  | 'PARTIAL_FAILURE'
+  | 'DRY_RUN_COMPLETED'
+  | 'SKIPPED_DISABLED';
+
+/**
+ * Aggregated RepairMonitor synchronisation summary persisted on both
+ * `sessions/{sessionId}` and `analytics/{sessionId}` (zero extra reads on ReportsView).
+ */
+export interface SessionRepairMonitorSummary {
+  status: SessionRepairMonitorSyncStatus;
+  mode: RepairMonitorMode;
+  syncedCount: number;
+  draftCount: number;
+  failedCount: number;
+  deferredTakenHomeCount: number;
+  skippedCount: number;
+  lastSyncedAt: number;
+  lastError?: string;
+}
+
+/**
  * Global system settings stored at `settings/system` in Cloud Firestore.
  * Subscribed to by all connected clients via `useActiveSession`.
  */
@@ -103,6 +177,13 @@ export interface SystemSettings {
   deployedBuildTimestamp?: number;
   // Optional minimum required semver string (e.g. "0.1.0") for mandatory upgrades
   minSupportedVersion?: string;
+  // Non-sensitive RepairMonitor.org runtime mode and connection status metadata
+  repairMonitorMode?: RepairMonitorMode;
+  repairMonitorConfigured?: boolean;
+  repairMonitorUsername?: string;
+  repairMonitorCafeNumber?: string;
+  repairMonitorCredentialsUpdatedAt?: number;
+  repairMonitorCredentialsUpdatedBy?: string;
 }
 
 /**
@@ -193,6 +274,8 @@ export interface Session {
   // Roster of volunteer IDs and non-PII summaries attending today's session
   attendingVolunteerIds?: string[];
   attendingVolunteers?: SessionVolunteerSummary[];
+  // Optional summary of automated RepairMonitor.org synchronisation for this session
+  repairMonitorSync?: SessionRepairMonitorSummary;
   createdAt: number;
   finalizedAt?: number;
 }
@@ -214,6 +297,9 @@ export interface CustomerRegistrationSubmission {
   items: Array<{
     category: ItemCategory;
     brandModel: string;
+    itemType?: string;
+    brand?: string;
+    model?: string;
     faultDescription: string;
     powerType: PowerType;
     applianceClass?: ApplianceClass;
@@ -235,6 +321,9 @@ export interface RepairItem {
   item: {
     category: ItemCategory;
     brandModel: string;
+    itemType?: string;
+    brand?: string;
+    model?: string;
     faultDescription: string;
     powerType: PowerType;
     applianceClass?: ApplianceClass;
@@ -267,6 +356,9 @@ export interface RepairItem {
     partsUsed?: string;
     // Outcome and count of compressed photos stored in repairs/{repairId}/photos
     outcome: RepairOutcome;
+    // Optional Right-to-Repair fields for RepairMonitor.org synchronisation
+    unfixableReasonId?: RepairFailedReasonId;
+    repairabilityScore?: number; // Subjective reparability rating 1 (difficult) to 10 (easy)
     photoCount?: number;
     repairedAt?: number;
   };
@@ -290,6 +382,8 @@ export interface RepairItem {
   wasTakenHome?: boolean;
   // Audit trail for taken-home custody release and subsequent organiser resolution
   takenHome?: TakenHomeMetadata;
+  // Per-item RepairMonitor.org submission audit record
+  repairMonitorSync?: RepairItemSyncState;
 
   createdAt?: number;
   updatedAt?: number;
@@ -310,6 +404,9 @@ export interface TakenHomeMetadata {
   resolvedBy?: string;
   // Final repair outcome logged upon resolution (FIXED, PARTIAL, ADVICE_GIVEN, or UNFIXABLE)
   finalOutcome?: Exclude<RepairOutcome, 'TAKEN_HOME'>;
+  // Optional Right-to-Repair fields captured on resolution
+  unfixableReasonId?: RepairFailedReasonId;
+  repairabilityScore?: number;
 }
 
 /**
@@ -431,5 +528,7 @@ export interface SessionAnalytics {
   // Session length in hours and total volunteer hours (attending volunteers × session length, Issue #42)
   sessionDurationHours?: number;
   totalVolunteerHours?: number;
+  // Optional summary of automated RepairMonitor.org synchronisation for zero-extra-read display in ReportsView
+  repairMonitorSync?: SessionRepairMonitorSummary;
   finalizedAt?: number;
 }
